@@ -68,9 +68,9 @@ func TestIOSIngestionIsolatedFromAndroid(t *testing.T) {
 			t.Fatalf("stored point: %+v, source should be %s and visible: %v", point, want, err)
 		}
 	}
-	var points, geofencePoints int
-	if err := db.QueryRow(ctx, "SELECT (SELECT count(*) FROM locations), (SELECT count(*) FROM geo_pending)").
-		Scan(&points, &geofencePoints); err != nil || points != 4 || geofencePoints != 2 {
+	var points, geofencePoints, queued int
+	if err := db.QueryRow(ctx, "SELECT (SELECT count(*) FROM locations), (SELECT count(*) FROM geo_pending q JOIN locations l ON l.id=q.location_id WHERE l.source='ios'), (SELECT count(*) FROM geo_pending)").
+		Scan(&points, &geofencePoints, &queued); err != nil || points != 4 || geofencePoints != 2 || queued != 2 {
 		t.Fatalf("stored=%d geofence=%d err=%v", points, geofencePoints, err)
 	}
 }

@@ -62,7 +62,7 @@ func TestGeofencesDurableTransitions(t *testing.T) {
 	save := func(seconds int, lon float64, reason model.QualityReason) {
 		t.Helper()
 		at := start.Add(time.Duration(seconds) * time.Second)
-		point := &model.Location{ID: uuid.NewString(), Latitude: 0, Longitude: lon, Accuracy: 5, Date: at.Format("2006-01-02"), Source: "android", RecordedAt: at, QualityReason: reason}
+		point := &model.Location{ID: uuid.NewString(), Latitude: 0, Longitude: lon, Accuracy: 5, Date: at.Format("2006-01-02"), Source: "ios", RecordedAt: at, QualityReason: reason}
 		if err := repo.Save(ctx, point); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func TestGeofencesDurableTransitions(t *testing.T) {
 		t.Fatalf("entry timestamps: %v", feed.Events[0])
 	}
 	// Delayed history stays in locations, but cannot produce a live event.
-	historical := &model.Location{ID: uuid.NewString(), Latitude: 0, Longitude: .004, Accuracy: 5, Date: "2026-01-01", Source: "android", RecordedAt: start.Add(-time.Hour)}
+	historical := &model.Location{ID: uuid.NewString(), Latitude: 0, Longitude: .004, Accuracy: 5, Date: "2026-01-01", Source: "ios", RecordedAt: start.Add(-time.Hour)}
 	if err = repo.Save(ctx, historical); err != nil {
 		t.Fatal(err)
 	}
