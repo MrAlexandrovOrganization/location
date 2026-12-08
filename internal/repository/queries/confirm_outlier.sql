@@ -10,7 +10,7 @@ WITH candidate AS (
     FROM public.location_outlier_observations o
     JOIN public.locations l ON l.id = o.location_id
     CROSS JOIN candidate c
-    WHERE l.hidden
+    WHERE coalesce(l.zone_base_hidden, l.hidden)
       AND l.latitude BETWEEN c.latitude - $4::double precision / 100000
                          AND c.latitude + $4::double precision / 100000
       AND public.location_distance_m(c.latitude, c.longitude, l.latitude, l.longitude) <= $4
@@ -20,7 +20,8 @@ SELECT EXISTS (
     WHERE ($5::boolean OR (e.samples >= $2 AND e.days >= $3))
       AND NOT EXISTS (
           SELECT FROM public.locations l
-          WHERE NOT l.hidden
+          -- A previously valid visit may be temporarily hidden by a zone.
+          WHERE NOT coalesce(l.zone_base_hidden, l.hidden)
             AND l.latitude BETWEEN c.latitude - $4::double precision / 100000
                                AND c.latitude + $4::double precision / 100000
             AND public.location_distance_m(c.latitude, c.longitude, l.latitude, l.longitude) <= $4

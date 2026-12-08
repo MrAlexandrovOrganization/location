@@ -67,8 +67,12 @@ func (r *postgres) SaveOutlier(ctx context.Context, loc *model.Location, referen
 		(reason == model.ExtremeJump && !reference.CorroboratedPair) {
 		return errors.New("location reference changed; retry the same point")
 	}
-	if _, err := tx.Exec(ctx, observeOutlierSQL, loc.ID, referenceID); err != nil {
+	observation, err := tx.Exec(ctx, observeOutlierSQL, loc.ID, referenceID)
+	if err != nil {
 		return fmt.Errorf("record outlier evidence: %w", err)
+	}
+	if observation.RowsAffected() == 0 {
+		return tx.Commit(ctx)
 	}
 	var confirmed bool
 	if err := tx.QueryRow(ctx, confirmOutlierSQL, loc.ID,
