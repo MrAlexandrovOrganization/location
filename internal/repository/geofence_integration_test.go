@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -29,24 +30,11 @@ func TestGeofencesDurableTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &geofence.Store{Pool: db}
-	server := &geofence.Server{Store: store}
-	token := "synthetic-geo-test-token"
-	hash := sha256.Sum256([]byte(token))
-	listener := bufconn.Listen(1 << 20)
-	g := grpc.NewServer(grpc.UnaryInterceptor(geofence.Auth(hash[:])))
-	pb.RegisterGeofencesServiceServer(g, server)
-	go g.Serve(listener)
-	t.Cleanup(g.Stop)
-	conn, err := grpc.NewClient("passthrough:///geo-test", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	client := pb.NewGeofencesServiceClient(conn)
-	if _, err = client.ListPlaces(ctx, &pb.ListPlacesRequest{}); status.Code(err) != codes.Unauthenticated {
+	client, authenticated := testGeofencesClient(t, db)
+	if _, err := client.ListPlaces(ctx, &pb.ListPlacesRequest{}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("missing auth: %v", err)
 	}
-	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	ctx = authenticated
 	request := &pb.CreatePlaceRequest{RequestId: uuid.NewString(), Place: &pb.Place{Name: "Synthetic home", Latitude: 0, Longitude: 0, RadiusM: 150, ConfirmationSeconds: 60}}
 	out, err := client.CreatePlace(ctx, request)
 	if err != nil {
@@ -132,4 +120,21 @@ func TestGeofencesDurableTransitions(t *testing.T) {
 	if err != nil || len(places.Places) != 0 {
 		t.Fatalf("delete: %v %v", places, err)
 	}
+}
+
+func testGeofencesClient(t *testing.T, db *pgxpool.Pool) (pb.GeofencesServiceClient, context.Context) {
+	t.Helper()
+	const token = "synthetic-geo-test-token"
+	hash := sha256.Sum256([]byte(token))
+	listener := bufconn.Listen(1 << 20)
+	g := grpc.NewServer(grpc.UnaryInterceptor(geofence.Auth(hash[:])))
+	pb.RegisterGeofencesServiceServer(g, &geofence.Server{Store: &geofence.Store{Pool: db}})
+	go g.Serve(listener)
+	t.Cleanup(g.Stop)
+	conn, err := grpc.NewClient("passthrough:///geo-test", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return pb.NewGeofencesServiceClient(conn), metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
 }
