@@ -141,6 +141,11 @@ func main() {
 				slog.Error("geofence evaluation failed")
 			}
 			done()
+			ctx, done = context.WithTimeout(stop, 5*time.Second)
+			if err := geo.ProcessHomeReviews(ctx, time.Now().UTC()); err != nil && stop.Err() == nil {
+				slog.Error("home review evaluation failed")
+			}
+			done()
 			select {
 			case <-stop.Done():
 				return

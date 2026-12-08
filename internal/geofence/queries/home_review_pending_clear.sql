@@ -1,0 +1,1 @@
+DELETE FROM public.location_home_review_pending
