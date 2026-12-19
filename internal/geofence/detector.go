@@ -25,14 +25,14 @@ type Fix struct {
 }
 
 // Advance requires two separated observations, not a timer without a fresh fix.
-// A gap resets the candidate and retains a confirmed outside state for arrivals.
+// A gap discards partial evidence but preserves the last confirmed side.
 func Advance(s State, pLat, pLon, radius float64, confirmation time.Duration, f Fix) (State, string, time.Time) {
 	if s.Last != nil && !f.At.After(*s.Last) {
 		return s, "", time.Time{}
 	}
 	if s.Last == nil || f.At.Sub(*s.Last) > StateGap {
 		s.Candidate, s.Since = "", nil
-		if s.Last == nil || s.Stable != "outside" {
+		if s.Last == nil {
 			s.Stable = "unknown"
 		}
 	}

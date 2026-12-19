@@ -92,12 +92,22 @@ func TestGeofencesDurableTransitions(t *testing.T) {
 		!feed.Events[0].ConfirmedAt.AsTime().Equal(start.Add(960*time.Second)) {
 		t.Fatalf("entry timestamps: %v", feed.Events[0])
 	}
+	afterEntry := feed.NextSequence
+	save(1800, .004, "")
+	save(1860, .004, "")
+	save(1920, .004, "")
+	feed, err = client.ListEvents(ctx, &pb.ListEventsRequest{AfterSequence: afterEntry})
+	if err != nil || len(feed.Events) != 1 || feed.Events[0].Transition != "exited" ||
+		!feed.Events[0].OccurredAt.AsTime().Equal(start.Add(1800*time.Second)) ||
+		!feed.Events[0].ConfirmedAt.AsTime().Equal(start.Add(1860*time.Second)) {
+		t.Fatalf("exit after gap: %v %v", feed, err)
+	}
 	// Delayed history stays in locations, but cannot produce a live event.
 	historical := &model.Location{ID: uuid.NewString(), Latitude: 0, Longitude: .004, Accuracy: 5, Date: "2026-01-01", Source: "ios", RecordedAt: start.Add(-time.Hour)}
 	if err = repo.Save(ctx, historical); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Process(ctx, start.Add(960*time.Second)); err != nil {
+	if err = store.Process(ctx, start.Add(1920*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	feed, err = client.ListEvents(ctx, &pb.ListEventsRequest{AfterSequence: feed.NextSequence})

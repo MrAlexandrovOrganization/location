@@ -40,9 +40,16 @@ func TestTransitions(t *testing.T) {
 	if e, _ := fix(.003, 100); e != "" || s.Stable != "inside" {
 		t.Fatal("out of order changed state")
 	}
-	fix(.003, 900)
-	if e, _ := fix(.003, 960); e != "" || s.Stable != "outside" {
-		t.Fatal("gap fabricated an exit")
+	for _, sec := range []int{420, 900, 959} {
+		if e, _ := fix(.003, sec); e != "" || s.Stable != "inside" {
+			t.Fatalf("premature exit at %ds: %+v %s", sec, s, e)
+		}
+	}
+	if e, at := fix(.003, 960); e != "exited" || !at.Equal(now.Add(900*time.Second)) {
+		t.Fatalf("exit after gap: %s %v", e, at)
+	}
+	if e, _ := fix(.003, 1020); e != "" || s.Stable != "outside" {
+		t.Fatal("repeated exit after gap")
 	}
 }
 
