@@ -1,0 +1,11 @@
+[Unit]
+Description=Location PostgreSQL socket for Grafana (%i)
+
+[Socket]
+ListenStream=/home/%i/.monitoring/grafana-datasources/location/.s.PGSQL.5432
+DirectoryMode=0750
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
