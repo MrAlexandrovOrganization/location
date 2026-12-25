@@ -89,35 +89,20 @@ the container name. `CONTAINER_NAME_PREFIX` isolates additional local/CI stacks.
 
 ### Подключение Grafana на WSL
 
-У контейнера Grafana собственный клиент Tailscale. Если из него недоступна
-Finland, запросы к PostgreSQL завершаются по таймауту. На WSL используем
-Unix-сокет в уже подключённом каталоге Grafana. Служба systemd передаёт
-соединения через Tailscale хоста на `100.64.0.6:15434`. Новый TCP-порт не нужен.
-Параметр экземпляра `maxim` задаёт каталог `/home/maxim`. Сокет доступен группе
-root (GID 0), в которую входит процесс Grafana.
+На WSL центральный источник Location использует
+`GRAFANA_LOCATION_DB_ADDRESS=100.64.0.6:15434`. Это TCP-адрес PostgreSQL
+в tailnet Finland. Его использует клиент `grafana-tailnet` через общее с
+Grafana сетевое пространство. В центральном `~/.monitoring/grafana-datasources/location.yaml`
+поле `url` должно совпадать с этим адресом. Права роли `grafana_ro` сохраняются.
+Доставка приложения на Finland не обновляет этот файл на WSL.
 
-Выполните на WSL из каталога с файлами Location.
-
-```sh
-sudo install -D -m 0644 ops/grafana/location-grafana@.socket /etc/systemd/system/location-grafana@.socket
-sudo install -D -m 0644 ops/grafana/location-grafana@.service /etc/systemd/system/location-grafana@.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now location-grafana@maxim.socket
-```
-
-Сохраните приватную копию `~/.monitoring/grafana-datasources/location.yaml`
-вне каталога provisioning. В этом файле на WSL замените только поле `url`
-на `/etc/grafana/provisioning/datasources/location` без порта. При повторном
-рендеринге центрального шаблона используйте этот путь для
-`GRAFANA_LOCATION_DB_ADDRESS`. Доставка приложения на Finland не обновляет
-этот файл на WSL. Через Grafana API с правами администратора выполните
+Перед изменением provisioning сохраните приватную резервную копию за пределами
+каталога Grafana и примените конфигурацию через
 `POST /api/admin/provisioning/datasources/reload`. Проверьте статус `OK` в
-`GET /api/datasources/uid/eftexe5xy5hxca/health` и сравните точки Route
-с Recorded points при выключенных фильтрах показа скрытых и заблокированных точек.
-
-Для отката сначала верните прежний URL `100.64.0.6:15434` в datasource и снова
-выполните reload. Убедитесь, что health и Route работают, и только после этого
-выключите сокет командой `sudo systemctl disable --now location-grafana@maxim.socket`.
+`GET /api/datasources/uid/eftexe5xy5hxca/health` и совпадение Route с Recorded
+points за один интервал при выключенном показе скрытых и заблокированных точек.
+При таймауте проверьте `grafana_probe_sql_up` и `grafana_probe_vpn_path` для
+Finland и [резервный маршрут VPN](https://github.com/MrAlexandrovOrganization/caddy/blob/main/headscale/DERP.md).
 
 ## Структура Compose
 
