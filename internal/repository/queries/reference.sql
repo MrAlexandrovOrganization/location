@@ -2,18 +2,27 @@
 -- their own predecessor; GPS prefers a fresh, reasonably precise network fix.
 -- Visible quality warnings are historical data, not trusted anchors/support.
 -- $3 selects the iOS stream, which can come from a different phone.
-WITH chosen AS MATERIALIZED (
+-- Each branch can stop at the newest qualifying fix via the time indexes.
+-- Sorting the entire history by a CASE expression made each upload O(history).
+WITH eligible AS NOT MATERIALIZED (
     SELECT * FROM public.locations
     WHERE NOT hidden AND quality_reason = ''
       AND recorded_at < $1 AND accuracy BETWEEN 0 AND 500
       AND (source = 'ios') = $3::boolean
-    ORDER BY CASE
-        WHEN $2 = 'network' AND provider = 'network' THEN 0
-        WHEN $2 = 'gps' AND provider = 'network' AND accuracy > 0 AND accuracy <= 250
-             AND recorded_at >= $1::timestamptz - interval '2 minutes' THEN 0
-        ELSE 1 END,
-        recorded_at DESC, id DESC
-    LIMIT 1
+), preferred AS MATERIALIZED (
+    (SELECT * FROM eligible
+     WHERE $2 = 'network' AND provider = 'network'
+     ORDER BY recorded_at DESC, id DESC LIMIT 1)
+    UNION ALL
+    (SELECT * FROM eligible
+     WHERE $2 = 'gps' AND provider = 'network' AND accuracy > 0 AND accuracy <= 250
+       AND recorded_at >= $1::timestamptz - interval '2 minutes'
+     ORDER BY recorded_at DESC, id DESC LIMIT 1)
+), chosen AS MATERIALIZED (
+    SELECT * FROM preferred
+    UNION ALL
+    (SELECT * FROM eligible WHERE NOT EXISTS (SELECT FROM preferred)
+     ORDER BY recorded_at DESC, id DESC LIMIT 1)
 )
 SELECT c.id, c.latitude, c.longitude, c.accuracy, c.live_period, c.date, c.hidden,
        c.source::text, c.recorded_at, c.provider, c.quality_reason,

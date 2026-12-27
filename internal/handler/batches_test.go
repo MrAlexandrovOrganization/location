@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"location/internal/model"
 	"location/internal/repository"
@@ -130,6 +132,50 @@ func TestMobileBatches(t *testing.T) {
 		close(release)
 		if w.Code != 503 || <-done != 200 {
 			t.Fatal("overlapping batch not limited")
+		}
+	})
+}
+
+func TestBatchDeadlineReturnsOnlyCommittedPrefix(t *testing.T) {
+	points := []mobileBatchPoint{{pointID, "measurement", "{}"}, {"ac2e8af2-42fa-45e5-b66b-eaa125e077d8", "measurement", "{}"}}
+	hash := sha256.Sum256([]byte("synthetic-device-token"))
+	for _, offset := range []int{0, 1} {
+		synctest.Test(t, func(t *testing.T) {
+			s := &batchService{}
+			s.save = func(ctx context.Context, in model.CreateInput) error {
+				if in.ID == points[offset].ID {
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				return nil
+			}
+			mux := http.NewServeMux()
+			New(s).RegisterBatches(mux, hash[:])
+			w := batchRequest(mux, points, "synthetic-device-token")
+			if offset == 0 {
+				if w.Code != 503 || w.Header().Get("Retry-After") != "1" {
+					t.Fatal(w.Code, w.Header())
+				}
+				return
+			}
+			var body struct {
+				Results []mobileBatchResult `json:"results"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Results) != 1 || !body.Results[0].Stored || body.Results[0].ID != pointID {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestBatchReservesTimeForResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &batchService{save: func(context.Context, model.CreateInput) error { time.Sleep(7500 * time.Millisecond); return nil }}
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		results, reason := New(s).saveBatch(ctx, []mobileBatchPoint{{pointID, "measurement", "{}"}, {"ac2e8af2-42fa-45e5-b66b-eaa125e077d8", "measurement", "{}"}})
+		if reason != "budget" || len(s.inputs) != 1 || len(results) != 1 || !results[0].Stored || ctx.Err() != nil {
+			t.Fatal(reason, results, ctx.Err())
 		}
 	})
 }

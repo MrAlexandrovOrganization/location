@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -56,6 +57,7 @@ func (h *Handler) RegisterBatches(mux *http.ServeMux, tokenHash []byte) {
 		case h.batchSlots <- struct{}{}:
 			defer func() { <-h.batchSlots }()
 		default:
+			slog.InfoContext(r.Context(), "mobile batch", "outcome", "busy", "submitted", len(body.Points))
 			w.Header().Set("Retry-After", "1")
 			writeErr(r.Context(), w, 503, "mobile batch busy; retry the same ids")
 			return
@@ -64,37 +66,19 @@ func (h *Handler) RegisterBatches(mux *http.ServeMux, tokenHash []byte) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(12 * time.Second))
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		results := make([]mobileBatchResult, 0, len(body.Points))
-		for _, p := range body.Points {
-			if r.Context().Err() != nil {
-				return
+		results, outcome := h.saveBatch(ctx, body.Points)
+		if r.Context().Err() != nil {
+			return
+		}
+		stored := 0
+		for _, result := range results {
+			if result.Stored {
+				stored++
 			}
-			if ctx.Err() != nil {
-				break
-			}
-			var input model.CreateInput
-			var err error
-			if p.Format == "measurement" {
-				input, err = measurementInput(p.ID, []byte(p.Payload), time.Now())
-			} else {
-				input, err = mobilePointInput(p.ID, []byte(p.Payload), time.Now(), "android")
-			}
-			status := http.StatusOK
-			if err != nil {
-				status = 400
-			} else {
-				var saved *model.Location
-				saved, err = h.svc.Save(ctx, input)
-				if errors.Is(err, repository.ErrConflict) {
-					status = 409
-				} else if err != nil || saved == nil || saved.ID != p.ID {
-					status = 503
-				}
-			}
-			results = append(results, mobileBatchResult{ID: p.ID, Stored: status == 200, Status: status})
-			if status == 503 {
-				break
-			}
+		}
+		slog.InfoContext(r.Context(), "mobile batch", "outcome", outcome, "submitted", len(body.Points), "acknowledged", stored, "rejected", len(results)-stored)
+		if outcome == "storage" || len(results) == 0 {
+			w.Header().Set("Retry-After", "1")
 		}
 		if len(results) == 0 {
 			writeErr(r.Context(), w, 503, "mobile batch time budget expired; retry the same ids")
@@ -104,4 +88,46 @@ func (h *Handler) RegisterBatches(mux *http.ServeMux, tokenHash []byte) {
 			Results []mobileBatchResult `json:"results"`
 		}{results})
 	})
+}
+
+// Reserve the last second for a slow commit instead of starting another
+// transaction. Older clients already resume a shorter successful prefix.
+func (h *Handler) saveBatch(ctx context.Context, points []mobileBatchPoint) ([]mobileBatchResult, string) {
+	deadline, _ := ctx.Deadline()
+	results := make([]mobileBatchResult, 0, len(points))
+	for _, p := range points {
+		if ctx.Err() != nil || (len(results) > 0 && time.Until(deadline) < time.Second) {
+			return results, "budget"
+		}
+		var input model.CreateInput
+		var err error
+		if p.Format == "measurement" {
+			input, err = measurementInput(p.ID, []byte(p.Payload), time.Now())
+		} else {
+			input, err = mobilePointInput(p.ID, []byte(p.Payload), time.Now(), "android")
+		}
+		status := http.StatusOK
+		if err != nil {
+			status = 400
+		} else {
+			var saved *model.Location
+			saved, err = h.svc.Save(ctx, input)
+			if errors.Is(err, repository.ErrConflict) {
+				status = 409
+			} else if err != nil || saved == nil || saved.ID != p.ID {
+				// A deadline can race COMMIT. Leave the uncertain UUID out
+				// of the prefix so it is retried with the identical payload.
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return results, "budget"
+				}
+				status = 503
+			}
+		}
+		results = append(results, mobileBatchResult{ID: p.ID, Stored: status == 200, Status: status})
+		if status == 503 {
+			return results, "storage"
+		}
+	}
+
+	return results, "complete"
 }
